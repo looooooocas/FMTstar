@@ -1,0 +1,175 @@
+FMT* Space-Time Driving Planner — Architecture & Notes
+=====================================================
+
+1. File Overview
+----------------
+
+Directory layout:
+  FMT/
+    doc.txt
+    src/
+      FMT.py
+      driveSim.py
+      highwayScenario.py
+      intersectionScenario.py
+      scenarioVisualizer.py
+    tests/
+      FMTtests.py
+
+src/FMT.py
+  Core Fast Marching Tree (FMT*) planner implementing Algorithm 2 from Section 3.4
+  of "Fast Marching Tree: a Fast Marching Sampling-Based Method for Optimal Motion
+  Planning in Many Dimensions" (Janson & Pavone, arXiv:1306.3532).
+  - State: Tuple[float, ...] (arbitrary dimension, e.g., (x, y) or (x, y, t)).
+  - FMTStar:
+      * initialize(x_init, n, r_n): samples V, initializes E, V_unvisited,
+        V_open, V_closed, cost_to_arrive, parent, 1-to-1 _open_heap, and z.
+      * _near_out(v) / _near_in(v): cached r_n-neighborhood lookups supporting
+        asymmetric (e.g. forward-in-time) cost functions.
+      * plan(x_init, n, r_n, on_expand=None): main FMT* expansion loop. Popping
+        z before pushing v_open_new keeps _open_heap 1-to-1 with V_open.
+      * reconstruct_path(goal_state): walks `parent` pointers back to x_init.
+
+src/driveSim.py
+  Reusable 2D + time (x, y, t) driving-scenario framework decoupled from any
+  specific map or traffic setup.
+  - EgoSpec: vehicle footprint radius and kinematic limits (v_min, v_max,
+    max_lat_speed).
+  - make_jerk_cost(...): shared temporary smoothness cost helper (see Section 3).
+  - Obstacle (Protocol) + StaticObstacle, ConstantVelocityObstacle,
+    CallableObstacle: time-parameterized circular obstacles.
+  - RoadBounds: (x_bounds, y_bounds, t_max) + optional drivable_fn(x, y).
+  - DrivingScenario: implements sample_free, is_state_free,
+    is_dynamically_feasible, cost, is_collision_free, in_goal, and
+    build_planner() -> FMTStar.
+  - ScenarioSpec: self-describing bundle (name, scenario, x_init, n_samples,
+    r_n, draw_road) returned by scenario factories for suites and visualizers.
+
+src/highwayScenario.py
+  Parameterized 2-lane highway lane-change scenario built on driveSim.py.
+  - create_highway_lane_change_scenario(...) -> ScenarioSpec: configures a
+    two-lane road, ego starting in lane 0, slower lead traffic in lane 0, and
+    lead/adjacent traffic in lane 1, with a custom draw_road(ax) renderer.
+  - main(): runs FMTStar and prints waypoints with speed and lateral speed.
+
+src/intersectionScenario.py
+  Parameterized 4-way intersection left-turn scenario built on driveSim.py.
+  - create_intersection_scenario(...) -> ScenarioSpec: configures a cross-shaped
+    intersection using RoadBounds.drivable_fn, ego entering eastbound with
+    v_min=0.0 (allowing yielding/slowing), and 4-car oncoming/cross-traffic
+    platoons, with a custom draw_road(ax) renderer.
+  - main(): runs FMTStar and prints waypoints with speed.
+
+src/scenarioVisualizer.py
+  Matplotlib 3D + top-down looping slideshow visualizer (requires `matplotlib`).
+  Decoupled from specific scenarios via ScenarioSpec.
+  - PlanTrace.run(spec): runs FMTStar once with `on_expand`, measures solve time,
+    and builds tree-expansion snapshots.
+  - ScenarioAnimator(spec, trace): renders:
+      1. Top panel (3D x, y, t): interactive rotatable wavefront expansion
+         (V_closed, V_open, z, edges), optimal path highlight, and live stats
+         (total nodes, visited count + %, solve time in ms).
+      2. Bottom panel (2D x, y): top-down playback using spec.draw_road(ax) (or
+         an automatic drivable_fn grid fallback), moving ego/obstacles, and live
+         ego speed readout (v, vx, vy).
+    Supports continuous looping (`repeat=True, repeat_delay=1200`) and Spacebar
+    pause/resume.
+  - CLI: `--scenario {highway,intersection}` (default: intersection).
+
+tests/FMTtests.py
+  Standard-library `unittest` suite (9 tests) verifying FMT.py directly:
+  initialization, goal-at-start, straight-line optimality, obstacle detours,
+  y_min parent selection, unreachable goals, replanning state resets,
+  randomized 2D circular-obstacle planning, and asymmetric space-time costs.
+
+
+2. Interactions Between Files
+-----------------------------
+
+  highwayScenario.py     ──┐
+                           ├──(import framework & return ScenarioSpec)──> driveSim.py ──> FMT.py
+  intersectionScenario.py ─┘                                                                ▲
+                                                                                            │
+  scenarioVisualizer.py ──(consumes ScenarioSpec, calls plan(..., on_expand=...))───────────┘
+
+  tests/FMTtests.py ──(tests directly)──> src/FMT.py
+
+Key data flow during a run:
+  1. A scenario factory (e.g. highwayScenario.py or intersectionScenario.py)
+     returns a ScenarioSpec containing DrivingScenario, x_init, n_samples, r_n,
+     and an optional draw_road(ax) callback.
+  2. DrivingScenario.build_planner() returns an FMTStar instance wired to
+     scenario.sample_free, scenario.is_collision_free, scenario.in_goal,
+     scenario.cost (used for _near_out/_near_in reachability <= r_n), and
+     scenario._wrapped_transition_cost.
+  3. FMTStar.plan(...) runs the search. When run via scenarioVisualizer.py,
+     PlanTrace passes an `on_expand(z, new_edges)` callback so FMT.py does not
+     have to copy sets or store animation history internally.
+
+
+3. Temporary / Patchwork Components
+-----------------------------------
+
+A. Parent-aware jerk/acceleration cost (`transition_cost`)
+   Where it lives:
+     - src/FMT.py: `transition_cost` parameter on `FMTStar.__init__` and
+       `_edge_cost(y, x)` used in `plan()`.
+     - src/driveSim.py: `transition_cost_fn` parameter on
+       `DrivingScenario.__init__`, `_wrapped_transition_cost(parent, y, x)`,
+       and `make_jerk_cost(w_lat, w_accel, w_jerk)`.
+
+   What it does:
+     Because `y` in `V_open` already has `parent[y]` (and `parent[parent[y]]`)
+     assigned, `make_jerk_cost` infers velocity along `(parent[y], y)` and
+     `(y, x)` to penalize lateral displacement, acceleration (dv/dt), and jerk
+     (da/dt) when `FMTStar` picks `y_min`. Meanwhile, `_near_out` and `_near_in`
+     continue using `cost_fn(a, b) <= r_n` (pure time `dt` + speed/lat
+     feasibility) so neighborhood caching remains static and valid edges are not
+     severed by large jerk penalties.
+
+   Why it is temporary:
+     - States are currently 3D `(x, y, t)` with no explicit velocity or
+       acceleration components.
+     - Standard FMT* assumes edge costs depend only on `(y, x)` (Markovian).
+       Making edge costs depend on `parent[y]` is a greedy local smoothness
+       heuristic rather than strictly Bellman-optimal (since `parent[y]` was
+       fixed before `x` was evaluated).
+     - Once states are expanded to include velocity (e.g. `(x, y, vx, vy, t)`)
+       or edges use kinodynamic steering/splines, this `transition_cost` hook
+       can be removed and replaced with a standard `cost_fn(a, b)`.
+
+
+4. Environment, Commands & Key Invariants
+-----------------------------------------
+
+Runtime & Dependencies:
+  - Tested on Python 3.9.6 (/usr/bin/python3) and .venv Python 3.14.
+  - src/FMT.py, src/driveSim.py, src/highwayScenario.py,
+    src/intersectionScenario.py, and tests/FMTtests.py use the Python standard
+    library only (no numpy/scipy required).
+  - src/scenarioVisualizer.py requires `matplotlib` (available in
+    /Users/lucascosmo/WorkSpaces/.venv/bin/python).
+
+Common Commands:
+  - Run unit tests:
+      python3 /Users/lucascosmo/WorkSpaces/FMT/tests/FMTtests.py -v
+  - Run highway scenario:
+      python3 /Users/lucascosmo/WorkSpaces/FMT/src/highwayScenario.py
+  - Run intersection scenario:
+      python3 /Users/lucascosmo/WorkSpaces/FMT/src/intersectionScenario.py
+  - Run visualizer (using .venv with matplotlib):
+      /Users/lucascosmo/WorkSpaces/.venv/bin/python /Users/lucascosmo/WorkSpaces/FMT/src/scenarioVisualizer.py --scenario intersection
+      /Users/lucascosmo/WorkSpaces/.venv/bin/python /Users/lucascosmo/WorkSpaces/FMT/src/scenarioVisualizer.py --scenario highway
+  - Note: If invoking `python3 -c` from outside FMT/src, add
+    `PYTHONPATH=/Users/lucascosmo/WorkSpaces/FMT/src`.
+
+Key Design Invariants (avoid breaking these):
+  - `State` is `Tuple[float, ...]` and must stay hashable (used as keys/items
+    in sets and dicts across FMTStar).
+  - `_open_heap` and `V_open` are strictly 1-to-1: `self.z` is popped from
+    `_open_heap` before `v_open_new` is pushed. Do not push new nodes before
+    popping `z`.
+  - Keep `_near_out` (`cost_fn(v, u) <= r_n`) and `_near_in` (`cost_fn(u, v) <= r_n`)
+    separate; space-time costs are asymmetric (`t_to > t_from`).
+  - In space-time scenarios, `r_n` is compared against `cost_fn(a, b)` (i.e.
+    edge duration `dt` in seconds, not Euclidean meters).
