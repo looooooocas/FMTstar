@@ -18,7 +18,7 @@ from driveSim import (
 def create_intersection_scenario(
     seed: int = 42,
     n_samples: int = 1000,
-    r_n: float = 4.0,
+    connection_radius: float = 4.0,
     t_max: float = 14.0,
     road_half_width: float = 5.0,
     extent: float = 30.0,
@@ -128,7 +128,7 @@ def create_intersection_scenario(
         scenario=scenario,
         x_init=(-25.0, -2.5, 0.0),
         n_samples=n_samples,
-        r_n=r_n,
+        connection_radius=connection_radius,
         draw_road=draw_road,
     )
 
@@ -136,7 +136,9 @@ def create_intersection_scenario(
 def main() -> None:
     spec = create_intersection_scenario()
     planner = spec.scenario.build_planner()
-    path = planner.plan(x_init=spec.x_init, n=spec.n_samples, r_n=spec.r_n)
+    path = planner.plan(
+        x_init=spec.x_init, n=spec.n_samples, connection_radius=spec.connection_radius
+    )
 
     if path is None:
         print("No collision-free intersection trajectory found.")

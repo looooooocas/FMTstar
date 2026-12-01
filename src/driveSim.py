@@ -259,6 +259,6 @@ class ScenarioSpec:
     scenario: DrivingScenario
     x_init: State
     n_samples: int
-    r_n: float
+    connection_radius: float
     draw_road: Optional[Callable[[object], None]] = None
 

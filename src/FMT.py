@@ -35,7 +35,7 @@ class FMTStar:
 
         # State initialized in `initialize()`
         self.x_init: Optional[State] = None
-        self.r_n: float = 0.0
+        self.connection_radius: float = 0.0
         self.V: set[State] = set()
         self.E: set[tuple[State, State]] = set()
         self.V_unvisited: set[State] = set()
@@ -48,10 +48,10 @@ class FMTStar:
         self._near_in_cache: dict[State, set[State]] = {}
         self.z: Optional[State] = None
 
-    def initialize(self, x_init: State, n: int, r_n: float) -> None:
+    def initialize(self, x_init: State, n: int, connection_radius: float) -> None:
         """Initialize vertex sets, edge set, cost-to-arrive, and starting node (Sec. 3.4)."""
         self.x_init = x_init
-        self.r_n = r_n
+        self.connection_radius = connection_radius
 
         # V <- {x_init} U SampleFree(n)
         samples = set(self.sample_free(n))
@@ -78,18 +78,22 @@ class FMTStar:
         self.z = x_init
 
     def _near_out(self, v: State) -> set[State]:
-        """Return (and cache) vertices u in V \\ {v} reachable from v within radius r_n."""
+        """Return (and cache) vertices u in V \\ {v} reachable from v within connection_radius."""
         if v not in self._near_out_cache:
             self._near_out_cache[v] = {
-                u for u in self.V if u != v and self.cost_fn(v, u) <= self.r_n
+                u
+                for u in self.V
+                if u != v and self.cost_fn(v, u) <= self.connection_radius
             }
         return self._near_out_cache[v]
 
     def _near_in(self, v: State) -> set[State]:
-        """Return (and cache) vertices u in V \\ {v} that can reach v within radius r_n."""
+        """Return (and cache) vertices u in V \\ {v} that can reach v within connection_radius."""
         if v not in self._near_in_cache:
             self._near_in_cache[v] = {
-                u for u in self.V if u != v and self.cost_fn(u, v) <= self.r_n
+                u
+                for u in self.V
+                if u != v and self.cost_fn(u, v) <= self.connection_radius
             }
         return self._near_in_cache[v]
 
@@ -113,11 +117,11 @@ class FMTStar:
         self,
         x_init: State,
         n: int,
-        r_n: float,
+        connection_radius: float,
         on_expand: Optional[Callable[[State, list[tuple[State, State]]], None]] = None,
     ) -> Optional[list[State]]:
         """Run FMT* (Sec. 3.4, Algorithm 2) and return a path to the goal or None."""
-        self.initialize(x_init, n, r_n)
+        self.initialize(x_init, n, connection_radius)
 
         assert self.z is not None
         while not self.in_goal(self.z):
@@ -130,7 +134,7 @@ class FMTStar:
             heapq.heappop(self._open_heap)
 
             for x in x_near:
-                # Candidate parents in the active frontier that can reach x within radius r_n
+                # Candidate parents in the active frontier that can reach x within connection_radius
                 y_near = self._near_in(x) & self.V_open
                 if not y_near:
                     continue

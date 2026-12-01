@@ -120,7 +120,7 @@ class PlanTrace:
         path = planner.plan(
             x_init=spec.x_init,
             n=spec.n_samples,
-            r_n=spec.r_n,
+            connection_radius=spec.connection_radius,
             on_expand=lambda z, new_edges: history.append((z, new_edges)),
         )
         solve_ms = (time.perf_counter() - t_start) * 1000.0

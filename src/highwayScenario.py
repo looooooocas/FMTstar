@@ -17,7 +17,7 @@ from driveSim import (
 def create_highway_lane_change_scenario(
     seed: int = 42,
     n_samples: int = 600,
-    r_n: float = 3.0,
+    connection_radius: float = 3.0,
     t_max: float = 8.0,
     lane_width: float = 3.5,
     x_goal: float = 100.0,
@@ -93,7 +93,7 @@ def create_highway_lane_change_scenario(
         scenario=scenario,
         x_init=(0.0, lane0_y, 0.0),
         n_samples=n_samples,
-        r_n=r_n,
+        connection_radius=connection_radius,
         draw_road=draw_road,
     )
 
@@ -101,7 +101,9 @@ def create_highway_lane_change_scenario(
 def main() -> None:
     spec = create_highway_lane_change_scenario()
     planner = spec.scenario.build_planner()
-    path = planner.plan(x_init=spec.x_init, n=spec.n_samples, r_n=spec.r_n)
+    path = planner.plan(
+        x_init=spec.x_init, n=spec.n_samples, connection_radius=spec.connection_radius
+    )
 
     if path is None:
         print("No collision-free lane-change trajectory found.")

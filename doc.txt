@@ -22,11 +22,11 @@ src/FMT.py
   Planning in Many Dimensions" (Janson & Pavone, arXiv:1306.3532).
   - State: Tuple[float, ...] (arbitrary dimension, e.g., (x, y) or (x, y, t)).
   - FMTStar:
-      * initialize(x_init, n, r_n): samples V, initializes E, V_unvisited,
+      * initialize(x_init, n, connection_radius): samples V, initializes E, V_unvisited,
         V_open, V_closed, cost_to_arrive, parent, 1-to-1 _open_heap, and z.
-      * _near_out(v) / _near_in(v): cached r_n-neighborhood lookups supporting
+      * _near_out(v) / _near_in(v): cached connection_radius-neighborhood lookups supporting
         asymmetric (e.g. forward-in-time) cost functions.
-      * plan(x_init, n, r_n, on_expand=None): main FMT* expansion loop. Popping
+      * plan(x_init, n, connection_radius, on_expand=None): main FMT* expansion loop. Popping
         z before pushing v_open_new keeps _open_heap 1-to-1 with V_open.
       * reconstruct_path(goal_state): walks `parent` pointers back to x_init.
 
@@ -43,7 +43,7 @@ src/driveSim.py
     is_dynamically_feasible, cost, is_collision_free, in_goal, and
     build_planner() -> FMTStar.
   - ScenarioSpec: self-describing bundle (name, scenario, x_init, n_samples,
-    r_n, draw_road) returned by scenario factories for suites and visualizers.
+    connection_radius, draw_road) returned by scenario factories for suites and visualizers.
 
 src/highwayScenario.py
   Parameterized 2-lane highway lane-change scenario built on driveSim.py.
@@ -96,11 +96,11 @@ tests/FMTtests.py
 
 Key data flow during a run:
   1. A scenario factory (e.g. highwayScenario.py or intersectionScenario.py)
-     returns a ScenarioSpec containing DrivingScenario, x_init, n_samples, r_n,
+     returns a ScenarioSpec containing DrivingScenario, x_init, n_samples, connection_radius,
      and an optional draw_road(ax) callback.
   2. DrivingScenario.build_planner() returns an FMTStar instance wired to
      scenario.sample_free, scenario.is_collision_free, scenario.in_goal,
-     scenario.cost (used for _near_out/_near_in reachability <= r_n), and
+     scenario.cost (used for _near_out/_near_in reachability <= connection_radius), and
      scenario._wrapped_transition_cost.
   3. FMTStar.plan(...) runs the search. When run via scenarioVisualizer.py,
      PlanTrace passes an `on_expand(z, new_edges)` callback so FMT.py does not
@@ -123,7 +123,7 @@ A. Parent-aware jerk/acceleration cost (`transition_cost`)
      assigned, `make_jerk_cost` infers velocity along `(parent[y], y)` and
      `(y, x)` to penalize lateral displacement, acceleration (dv/dt), and jerk
      (da/dt) when `FMTStar` picks `y_min`. Meanwhile, `_near_out` and `_near_in`
-     continue using `cost_fn(a, b) <= r_n` (pure time `dt` + speed/lat
+     continue using `cost_fn(a, b) <= connection_radius` (pure time `dt` + speed/lat
      feasibility) so neighborhood caching remains static and valid edges are not
      severed by large jerk penalties.
 
@@ -169,7 +169,7 @@ Key Design Invariants (avoid breaking these):
   - `_open_heap` and `V_open` are strictly 1-to-1: `self.z` is popped from
     `_open_heap` before `v_open_new` is pushed. Do not push new nodes before
     popping `z`.
-  - Keep `_near_out` (`cost_fn(v, u) <= r_n`) and `_near_in` (`cost_fn(u, v) <= r_n`)
+  - Keep `_near_out` (`cost_fn(v, u) <= connection_radius`) and `_near_in` (`cost_fn(u, v) <= connection_radius`)
     separate; space-time costs are asymmetric (`t_to > t_from`).
-  - In space-time scenarios, `r_n` is compared against `cost_fn(a, b)` (i.e.
+  - In space-time scenarios, `connection_radius` is compared against `cost_fn(a, b)` (i.e.
     edge duration `dt` in seconds, not Euclidean meters).

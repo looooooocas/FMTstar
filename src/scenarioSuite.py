@@ -12,17 +12,17 @@ from scenarioVisualizer import PlanTrace, visualize_scenario
 def build_suite() -> list[ScenarioSpec]:
     """Build a suite of 2 highway and 2 intersection scenarios."""
     hw_fast_adj = create_highway_lane_change_scenario(
-        seed=42, adj_speed=26.0, n_samples=600, r_n=3.0
+        seed=42, adj_speed=26.0, n_samples=600, connection_radius=3.0
     )
     hw_fast_adj.name = "Highway 1: Lane Change (Fast Adjacent 26 m/s)"
 
     hw_slow_adj = create_highway_lane_change_scenario(
-        seed=7, adj_speed=14.0, v_max=30.0, n_samples=600, r_n=3.0
+        seed=7, adj_speed=14.0, v_max=30.0, n_samples=600, connection_radius=3.0
     )
     hw_slow_adj.name = "Highway 2: Lane Change (Slow Adjacent 14 m/s)"
 
     int_platoon_4 = create_intersection_scenario(
-        seed=42, platoon_size=4, platoon_spacing=5.5, n_samples=1000, r_n=4.0
+        seed=42, platoon_size=4, platoon_spacing=5.5, n_samples=1000, connection_radius=4.0
     )
     int_platoon_4.name = "Intersection 1: Left Turn (4-Car Platoons)"
 
@@ -34,7 +34,7 @@ def build_suite() -> list[ScenarioSpec]:
         cross_traffic_y0s=(),
         v_max=16.0,
         n_samples=1000,
-        r_n=4.0,
+        connection_radius=4.0,
     )
     int_platoon_5.name = "Intersection 2: Left Turn (3 Oncoming w/ Gap)"
 

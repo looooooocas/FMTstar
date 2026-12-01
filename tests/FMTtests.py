@@ -19,7 +19,7 @@ class TestFMTStar(unittest.TestCase):
             in_goal=lambda x: x[0] >= 5.0,
         )
         x_init = (0.0, 0.0)
-        planner.initialize(x_init, n=5, r_n=1.5)
+        planner.initialize(x_init, n=5, connection_radius=1.5)
 
         self.assertEqual(len(planner.V), 6)
         self.assertEqual(planner.V_open, {x_init})
@@ -39,7 +39,7 @@ class TestFMTStar(unittest.TestCase):
             is_collision_free=lambda a, b: True,
             in_goal=lambda x: x == (0.0, 0.0),
         )
-        path = planner.plan((0.0, 0.0), n=1, r_n=1.5)
+        path = planner.plan((0.0, 0.0), n=1, connection_radius=1.5)
         self.assertEqual(path, [(0.0, 0.0)])
 
     def test_straight_line_path(self) -> None:
@@ -48,7 +48,7 @@ class TestFMTStar(unittest.TestCase):
             is_collision_free=lambda a, b: True,
             in_goal=lambda x: x[0] >= 5.0,
         )
-        path = planner.plan((0.0, 0.0), n=5, r_n=1.5)
+        path = planner.plan((0.0, 0.0), n=5, connection_radius=1.5)
         self.assertEqual(
             path,
             [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (3.0, 0.0), (4.0, 0.0), (5.0, 0.0)],
@@ -66,18 +66,18 @@ class TestFMTStar(unittest.TestCase):
             is_collision_free=is_collision_free,
             in_goal=lambda x: x == (2.0, 0.0),
         )
-        path = planner.plan((0.0, 0.0), n=3, r_n=1.5)
+        path = planner.plan((0.0, 0.0), n=3, connection_radius=1.5)
         self.assertEqual(path, [(0.0, 0.0), (1.0, 1.0), (2.0, 0.0)])
 
     def test_optimal_parent_selection(self) -> None:
-        # From (0,0), both (1,0) and (0,2) are reachable with r_n=2.1,
+        # From (0,0), both (1,0) and (0,2) are reachable with connection_radius=2.1,
         # and both can reach (2,0). Path via (1,0) has cost 2.0 vs 2.0 + 2*sqrt(2).
         planner = FMTStar(
             sample_free=lambda n: [(1.0, 0.0), (0.0, 2.0), (2.0, 0.0)],
             is_collision_free=lambda a, b: True,
             in_goal=lambda x: x == (2.0, 0.0),
         )
-        path = planner.plan((0.0, 0.0), n=3, r_n=2.9)
+        path = planner.plan((0.0, 0.0), n=3, connection_radius=2.9)
         self.assertIsNotNone(path)
         self.assertEqual(planner.cost_to_arrive[(2.0, 0.0)], 2.0)
 
@@ -87,7 +87,7 @@ class TestFMTStar(unittest.TestCase):
             is_collision_free=lambda a, b: True,
             in_goal=lambda x: x == (10.0, 0.0),
         )
-        path = planner.plan((0.0, 0.0), n=2, r_n=1.5)
+        path = planner.plan((0.0, 0.0), n=2, connection_radius=1.5)
         self.assertIsNone(path)
         self.assertEqual(planner.V_open, set())
         self.assertEqual(planner._open_heap, [])
@@ -98,10 +98,10 @@ class TestFMTStar(unittest.TestCase):
             is_collision_free=lambda a, b: True,
             in_goal=lambda x: x[0] >= 3.0,
         )
-        path1 = planner.plan((0.0, 0.0), n=3, r_n=1.5)
+        path1 = planner.plan((0.0, 0.0), n=3, connection_radius=1.5)
         self.assertEqual(path1, [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (3.0, 0.0)])
 
-        path2 = planner.plan((0.0, 0.0), n=3, r_n=3.5)
+        path2 = planner.plan((0.0, 0.0), n=3, connection_radius=3.5)
         self.assertEqual(path2, [(0.0, 0.0), (3.0, 0.0)])
 
     def test_randomized_2d_with_circle_obstacle(self) -> None:
@@ -129,13 +129,15 @@ class TestFMTStar(unittest.TestCase):
                     pts.append(p)
             return pts
 
-        r_n = 0.25
+        connection_radius = 0.25
         planner = FMTStar(
             sample_free=sample_free,
             is_collision_free=segment_free,
             in_goal=lambda x: x == goal,
         )
-        path = planner.plan((0.05, 0.05), n=150, r_n=r_n)
+        path = planner.plan(
+            (0.05, 0.05), n=150, connection_radius=connection_radius
+        )
         self.assertIsNotNone(path)
         assert path is not None
         self.assertEqual(path[0], (0.05, 0.05))
@@ -144,7 +146,7 @@ class TestFMTStar(unittest.TestCase):
         total_cost = 0.0
         for u, v in zip(path, path[1:]):
             dist = euclidean_distance(u, v)
-            self.assertLessEqual(dist, r_n + 1e-9)
+            self.assertLessEqual(dist, connection_radius + 1e-9)
             self.assertTrue(segment_free(u, v))
             total_cost += dist
         self.assertAlmostEqual(total_cost, planner.cost_to_arrive[goal])
@@ -173,7 +175,7 @@ class TestFMTStar(unittest.TestCase):
             in_goal=lambda s: (s[0], s[1]) == (2.0, 0.0),
             cost=spacetime_cost,
         )
-        path = planner.plan((0.0, 0.0, 0.0), n=len(samples), r_n=1.5)
+        path = planner.plan((0.0, 0.0, 0.0), n=len(samples), connection_radius=1.5)
         self.assertEqual(path, [(0.0, 0.0, 0.0), (1.0, 0.0, 1.0), (2.0, 0.0, 2.0)])
         self.assertAlmostEqual(planner.cost_to_arrive[(2.0, 0.0, 2.0)], 2.0)
 
