@@ -121,7 +121,7 @@ class PlanTrace:
             x_init=spec.x_init,
             n=spec.n_samples,
             connection_radius=spec.connection_radius,
-            on_expand=lambda z, new_edges: history.append((z, new_edges)),
+            on_expand=lambda front, new_edges: history.append((front, new_edges)),
         )
         solve_ms = (time.perf_counter() - t_start) * 1000.0
         snapshots = cls._build_snapshots(spec.x_init, history, max_tree_frames)
@@ -149,15 +149,15 @@ class PlanTrace:
         v_open: set[State] = {x_init}
         v_closed: set[State] = set()
 
-        for idx, (z, new_edges) in enumerate(history):
+        for idx, (front, new_edges) in enumerate(history):
             edges.extend(new_edges)
             for _, child in new_edges:
                 v_open.add(child)
-            v_open.discard(z)
-            v_closed.add(z)
+            v_open.discard(front)
+            v_closed.add(front)
 
             if (idx + 1) % step_size == 0 or idx == len(history) - 1:
-                snapshots.append((list(edges), set(v_open), set(v_closed), z))
+                snapshots.append((list(edges), set(v_open), set(v_closed), front))
         return snapshots
 
 
@@ -223,7 +223,7 @@ class ScenarioAnimator:
         self.ax_tree.add_collection3d(self.tree_lines)
         self.closed_scatter = self.ax_tree.scatter([], [], [], s=16, c="#1d4ed8", label="V_closed")
         self.open_scatter = self.ax_tree.scatter([], [], [], s=22, c="#f59e0b", label="V_open")
-        self.z_scatter = self.ax_tree.scatter([], [], [], s=70, c="#ef4444", marker="*", label="Current z")
+        self.front_scatter = self.ax_tree.scatter([], [], [], s=70, c="#ef4444", marker="*", label="Current front")
         (self.path_line,) = self.ax_tree.plot([], [], [], color="#10b981", linewidth=2.8, label="Optimal Path")
         self.ax_tree.legend(
             loc="lower center",
@@ -274,7 +274,7 @@ class ScenarioAnimator:
     def update(self, frame: int) -> list[object]:
         path = self.trace.path
         if frame < self.n_tree:
-            edges, v_open, v_closed, z = self.trace.snapshots[frame]
+            edges, v_open, v_closed, front = self.trace.snapshots[frame]
             segs = (
                 [[(a[0], a[1], a[2]), (b[0], b[1], b[2])] for a, b in edges]
                 if edges
@@ -283,7 +283,7 @@ class ScenarioAnimator:
             self.tree_lines.set_segments(segs)
             _set_3d_offsets(self.closed_scatter, v_closed)
             _set_3d_offsets(self.open_scatter, v_open)
-            _set_3d_offsets(self.z_scatter, {z})
+            _set_3d_offsets(self.front_scatter, {front})
             self.path_line.set_data_3d([], [], [])
             t_cur = 0.0
             visited = len(v_closed)
@@ -339,7 +339,7 @@ class ScenarioAnimator:
             self.tree_lines,
             self.closed_scatter,
             self.open_scatter,
-            self.z_scatter,
+            self.front_scatter,
             self.path_line,
             self.ego_patch,
             self.tree_title,

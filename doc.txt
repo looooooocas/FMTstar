@@ -23,11 +23,11 @@ src/FMT.py
   - State: Tuple[float, ...] (arbitrary dimension, e.g., (x, y) or (x, y, t)).
   - FMTStar:
       * initialize(x_init, n, connection_radius): samples V, initializes E, V_unvisited,
-        V_open, V_closed, cost_to_arrive, parent, 1-to-1 _open_heap, and z.
+        V_open, V_closed, cost_to_arrive, parent, 1-to-1 _open_heap, and front.
       * _near_out(v) / _near_in(v): cached connection_radius-neighborhood lookups supporting
         asymmetric (e.g. forward-in-time) cost functions.
       * plan(x_init, n, connection_radius, on_expand=None): main FMT* expansion loop. Popping
-        z before pushing v_open_new keeps _open_heap 1-to-1 with V_open.
+        front before pushing v_open_new keeps _open_heap 1-to-1 with V_open.
       * reconstruct_path(goal_state): walks `parent` pointers back to x_init.
 
 src/driveSim.py
@@ -67,7 +67,7 @@ src/scenarioVisualizer.py
     and builds tree-expansion snapshots.
   - ScenarioAnimator(spec, trace): renders:
       1. Top panel (3D x, y, t): interactive rotatable wavefront expansion
-         (V_closed, V_open, z, edges), optimal path highlight, and live stats
+         (V_closed, V_open, front, edges), optimal path highlight, and live stats
          (total nodes, visited count + %, solve time in ms).
       2. Bottom panel (2D x, y): top-down playback using spec.draw_road(ax) (or
          an automatic drivable_fn grid fallback), moving ego/obstacles, and live
@@ -103,7 +103,7 @@ Key data flow during a run:
      scenario.cost (used for _near_out/_near_in reachability <= connection_radius), and
      scenario._wrapped_transition_cost.
   3. FMTStar.plan(...) runs the search. When run via scenarioVisualizer.py,
-     PlanTrace passes an `on_expand(z, new_edges)` callback so FMT.py does not
+     PlanTrace passes an `on_expand(front, new_edges)` callback so FMT.py does not
      have to copy sets or store animation history internally.
 
 
@@ -166,9 +166,9 @@ Common Commands:
 Key Design Invariants (avoid breaking these):
   - `State` is `Tuple[float, ...]` and must stay hashable (used as keys/items
     in sets and dicts across FMTStar).
-  - `_open_heap` and `V_open` are strictly 1-to-1: `self.z` is popped from
+  - `_open_heap` and `V_open` are strictly 1-to-1: `self.front` is popped from
     `_open_heap` before `v_open_new` is pushed. Do not push new nodes before
-    popping `z`.
+    popping `front`.
   - Keep `_near_out` (`cost_fn(v, u) <= connection_radius`) and `_near_in` (`cost_fn(u, v) <= connection_radius`)
     separate; space-time costs are asymmetric (`t_to > t_from`).
   - In space-time scenarios, `connection_radius` is compared against `cost_fn(a, b)` (i.e.

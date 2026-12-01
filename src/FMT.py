@@ -46,7 +46,7 @@ class FMTStar:
         self._open_heap: list[tuple[float, State]] = []
         self._near_out_cache: dict[State, set[State]] = {}
         self._near_in_cache: dict[State, set[State]] = {}
-        self.z: Optional[State] = None
+        self.front: Optional[State] = None
 
     def initialize(self, x_init: State, n: int, connection_radius: float) -> None:
         """Initialize vertex sets, edge set, cost-to-arrive, and starting node (Sec. 3.4)."""
@@ -69,13 +69,13 @@ class FMTStar:
         self.cost_to_arrive = {v: (0.0 if v == x_init else math.inf) for v in self.V}
         self.parent = {x_init: None}
 
-        # Min-heap backing V_open for extracting minimum-cost node z
+        # Min-heap backing V_open for extracting minimum-cost frontier node
         self._open_heap = [(0.0, x_init)]
         self._near_out_cache = {}
         self._near_in_cache = {}
 
-        # z <- x_init
-        self.z = x_init
+        # front <- x_init
+        self.front = x_init
 
     def _near_out(self, v: State) -> set[State]:
         """Return (and cache) vertices u in V \\ {v} reachable from v within connection_radius."""
@@ -123,14 +123,14 @@ class FMTStar:
         """Run FMT* (Sec. 3.4, Algorithm 2) and return a path to the goal or None."""
         self.initialize(x_init, n, connection_radius)
 
-        assert self.z is not None
-        while not self.in_goal(self.z):
+        assert self.front is not None
+        while not self.in_goal(self.front):
             v_open_new: set[State] = set()
             new_edges: list[tuple[State, State]] = []
-            # Unvisited neighbors reachable from current frontier node z
-            x_near = self._near_out(self.z) & self.V_unvisited
+            # Unvisited neighbors reachable from current frontier node
+            x_near = self._near_out(self.front) & self.V_unvisited
 
-            # Pop z before pushing v_open_new so _open_heap stays 1-to-1 with V_open
+            # Pop front before pushing v_open_new so _open_heap stays 1-to-1 with V_open
             heapq.heappop(self._open_heap)
 
             for x in x_near:
@@ -155,19 +155,19 @@ class FMTStar:
                     self.cost_to_arrive[x] = c_x
                     heapq.heappush(self._open_heap, (c_x, x))
 
-            # Advance frontier: add newly reached nodes, close z
+            # Advance frontier: add newly reached nodes, close front
             self.V_open.update(v_open_new)
-            self.V_open.remove(self.z)
-            self.V_closed.add(self.z)
+            self.V_open.remove(self.front)
+            self.V_closed.add(self.front)
 
             if on_expand is not None:
-                on_expand(self.z, new_edges)
+                on_expand(self.front, new_edges)
 
             if not self.V_open:
                 return None
 
             # Select next lowest-cost node in V_open
-            self.z = self._open_heap[0][1]
+            self.front = self._open_heap[0][1]
 
-        return self.reconstruct_path(self.z)
+        return self.reconstruct_path(self.front)
 

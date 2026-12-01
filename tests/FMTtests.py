@@ -30,7 +30,7 @@ class TestFMTStar(unittest.TestCase):
         for v in planner.V_unvisited:
             self.assertEqual(planner.cost_to_arrive[v], math.inf)
         self.assertEqual(planner.parent, {x_init: None})
-        self.assertEqual(planner.z, x_init)
+        self.assertEqual(planner.front, x_init)
         self.assertEqual(planner._open_heap, [(0.0, x_init)])
 
     def test_trivial_start_in_goal(self) -> None:
