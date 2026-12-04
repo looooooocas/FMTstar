@@ -5,7 +5,7 @@ import random
 from dataclasses import dataclass
 from typing import Callable, Optional, Protocol, Sequence
 
-from FMT import FMTStar, State
+from FMT import FMTStar, Vector
 
 
 @dataclass(frozen=True)
@@ -18,7 +18,7 @@ class EgoSpec:
     max_lat_speed: Optional[float] = None
 
 
-def _segment_velocity(a: State, b: State) -> tuple[float, float, float]:
+def _segment_velocity(a: Vector, b: Vector) -> tuple[float, float, float]:
     """Return (vx, vy, dt) for a space-time segment."""
     dt = b[2] - a[2]
     return (b[0] - a[0]) / dt, (b[1] - a[1]) / dt, dt
@@ -28,7 +28,7 @@ def make_jerk_cost(
     w_lat: float = 0.25,
     w_accel: float = 0.15,
     w_jerk: float = 0.05,
-) -> Callable[[dict[State, Optional[State]], State, State], float]:
+) -> Callable[[dict[Vector, Optional[Vector]], Vector, Vector], float]:
     """Build a temporary parent-aware smoothness cost (lateral, accel, jerk).
 
     NOTE (temporary / patchwork): Because states are 3D (x, y, t) without velocity,
@@ -37,7 +37,7 @@ def make_jerk_cost(
     """
 
     def transition_cost(
-        parent: dict[State, Optional[State]], y: State, x: State
+        parent: dict[Vector, Optional[Vector]], y: Vector, x: Vector
     ) -> float:
         vx2, vy2, dt2 = _segment_velocity(y, x)
         cost = dt2 + w_lat * abs(x[1] - y[1])
@@ -71,6 +71,9 @@ def make_jerk_cost(
 class Obstacle(Protocol):
     """Interface for static or dynamic obstacles in (x, y, t)."""
 
+    def position_at(self, t: float) -> tuple[float, float]:
+        ...
+
     def collides_at(self, x: float, y: float, t: float, ego_radius: float) -> bool:
         ...
 
@@ -82,6 +85,9 @@ class StaticObstacle:
     x: float
     y: float
     radius: float
+
+    def position_at(self, t: float) -> tuple[float, float]:
+        return (self.x, self.y)
 
     def collides_at(self, x: float, y: float, t: float, ego_radius: float) -> bool:
         return math.hypot(x - self.x, y - self.y) <= self.radius + ego_radius
@@ -111,6 +117,9 @@ class CallableObstacle:
 
     trajectory: Callable[[float], tuple[float, float]]
     radius: float
+
+    def position_at(self, t: float) -> tuple[float, float]:
+        return self.trajectory(t)
 
     def collides_at(self, x: float, y: float, t: float, ego_radius: float) -> bool:
         ox, oy = self.trajectory(t)
@@ -144,13 +153,13 @@ class DrivingScenario:
         ego: EgoSpec,
         road: RoadBounds,
         obstacles: Sequence[Obstacle],
-        goal_fn: Callable[[State], bool],
-        goal_sampler: Optional[Callable[[random.Random, int], list[State]]] = None,
-        cost_fn: Optional[Callable[[State, State], float]] = None,
+        goal_fn: Callable[[Vector], bool],
+        goal_sampler: Optional[Callable[[random.Random, int], list[Vector]]] = None,
+        cost_fn: Optional[Callable[[Vector, Vector], float]] = None,
         # NOTE (temporary): parent-aware cost hook for (x, y, t) jerk/accel heuristics
         # until states carry explicit velocity/acceleration dimensions.
         transition_cost_fn: Optional[
-            Callable[[dict[State, Optional[State]], State, State], float]
+            Callable[[dict[Vector, Optional[Vector]], Vector, Vector], float]
         ] = None,
         collision_steps: int = 20,
         seed: int = 42,
@@ -165,7 +174,7 @@ class DrivingScenario:
         self.collision_steps = collision_steps
         self.rng = random.Random(seed)
 
-    def is_state_free(self, s: State) -> bool:
+    def is_state_free(self, s: Vector) -> bool:
         x, y, t = s
         if not (0.0 <= t <= self.road.t_max):
             return False
@@ -175,7 +184,7 @@ class DrivingScenario:
             obs.collides_at(x, y, t, self.ego.radius) for obs in self.obstacles
         )
 
-    def is_dynamically_feasible(self, a: State, b: State) -> bool:
+    def is_dynamically_feasible(self, a: Vector, b: Vector) -> bool:
         dt = b[2] - a[2]
         if dt <= 0.0:
             return False
@@ -188,8 +197,8 @@ class DrivingScenario:
             return False
         return True
 
-    def sample_free(self, n: int) -> list[State]:
-        samples: list[State] = []
+    def sample_free(self, n: int) -> list[Vector]:
+        samples: list[Vector] = []
         if self.goal_sampler is not None:
             for s in self.goal_sampler(self.rng, max(1, n // 20)):
                 if len(samples) < n and self.is_state_free(s):
@@ -205,14 +214,14 @@ class DrivingScenario:
                 samples.append(s)
         return samples
 
-    def cost(self, a: State, b: State) -> float:
+    def cost(self, a: Vector, b: Vector) -> float:
         if not self.is_dynamically_feasible(a, b):
             return math.inf
         if self.custom_cost_fn is not None:
             return self.custom_cost_fn(a, b)
         return b[2] - a[2]
 
-    def is_collision_free(self, a: State, b: State) -> bool:
+    def is_collision_free(self, a: Vector, b: Vector) -> bool:
         for k in range(self.collision_steps + 1):
             alpha = k / self.collision_steps
             s = (
@@ -224,11 +233,24 @@ class DrivingScenario:
                 return False
         return True
 
-    def in_goal(self, s: State) -> bool:
+    def in_goal(self, s: Vector) -> bool:
         return self.goal_fn(s)
 
+    def edge_angles(self, a: Vector, b: Vector) -> tuple[float, ...]:
+        """Return signed rotation angles swept around each obstacle along edge a -> b."""
+        angles: list[float] = []
+        for obs in self.obstacles:
+            ox_a, oy_a = obs.position_at(a[2])
+            ox_b, oy_b = obs.position_at(b[2])
+            dx1, dy1 = a[0] - ox_a, a[1] - oy_a
+            dx2, dy2 = b[0] - ox_b, b[1] - oy_b
+            cross = dx1 * dy2 - dy1 * dx2
+            dot = dx1 * dx2 + dy1 * dy2
+            angles.append(math.atan2(cross, dot))
+        return tuple(angles)
+
     def _wrapped_transition_cost(
-        self, parent: dict[State, Optional[State]], y: State, x: State
+        self, parent: dict[Vector, Optional[Vector]], y: Vector, x: Vector
     ) -> float:
         # NOTE (temporary): enforces kinematic feasibility alongside `transition_cost_fn`.
         if not self.is_dynamically_feasible(y, x):
@@ -237,17 +259,12 @@ class DrivingScenario:
         return self.custom_transition_cost_fn(parent, y, x)
 
     def build_planner(self) -> FMTStar:
-        transition_cost = (
-            self._wrapped_transition_cost
-            if self.custom_transition_cost_fn is not None
-            else None
-        )
         return FMTStar(
             sample_free=self.sample_free,
             is_collision_free=self.is_collision_free,
             in_goal=self.in_goal,
             cost=self.cost,
-            transition_cost=transition_cost,
+            edge_angles=self.edge_angles,
         )
 
 
@@ -257,7 +274,7 @@ class ScenarioSpec:
 
     name: str
     scenario: DrivingScenario
-    x_init: State
+    x_init: Vector
     n_samples: int
     connection_radius: float
     draw_road: Optional[Callable[[object], None]] = None

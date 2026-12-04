@@ -12,7 +12,7 @@ from matplotlib.animation import FuncAnimation
 from matplotlib.patches import Circle
 from mpl_toolkits.mplot3d.art3d import Line3DCollection
 
-from FMT import State
+from FMT import Vector
 from driveSim import (
     CallableObstacle,
     ConstantVelocityObstacle,
@@ -21,10 +21,10 @@ from driveSim import (
     StaticObstacle,
 )
 
-TreeSnapshot = tuple[list[tuple[State, State]], set[State], set[State], State]
+TreeSnapshot = tuple[list[tuple[Vector, Vector]], set[Vector], set[Vector], Vector]
 
 
-def _interpolate_path(path: list[State], t: float) -> tuple[float, float, float, float]:
+def _interpolate_path(path: list[Vector], t: float) -> tuple[float, float, float, float]:
     """Linearly interpolate (x, y, vx, vy) along a space-time path at time t."""
     if len(path) < 2:
         return path[0][0], path[0][1], 0.0, 0.0
@@ -66,7 +66,7 @@ def _obstacle_position(obs: object, t: float) -> Optional[tuple[float, float, fl
     return None
 
 
-def _set_3d_offsets(scatter: object, states: set[State]) -> None:
+def _set_3d_offsets(scatter: object, states: set[Vector]) -> None:
     if states:
         xs = [s[0] for s in states]
         ys = [s[1] for s in states]
@@ -105,16 +105,16 @@ def _draw_drivable_fallback(ax: object, road: RoadBounds, grid_n: int = 80) -> N
 class PlanTrace:
     """Recorded FMT* planning run (data only, independent of matplotlib)."""
 
-    vertices: set[State]
+    vertices: set[Vector]
     snapshots: list[TreeSnapshot]
-    path: Optional[list[State]]
+    path: Optional[list[Vector]]
     solve_ms: float
     total_nodes: int
     final_visited: int
 
     @classmethod
     def run(cls, spec: ScenarioSpec, max_tree_frames: int = 50) -> PlanTrace:
-        history: list[tuple[State, list[tuple[State, State]]]] = []
+        history: list[tuple[Vector, list[tuple[Vector, Vector]]]] = []
         planner = spec.scenario.build_planner()
         t_start = time.perf_counter()
         path = planner.plan(
@@ -136,18 +136,18 @@ class PlanTrace:
 
     @staticmethod
     def _build_snapshots(
-        x_init: State,
-        history: list[tuple[State, list[tuple[State, State]]]],
-        max_tree_frames: int,
+        x_init: Vector,
+        history: list[tuple[Vector, list[tuple[Vector, Vector]]]],
+        max_frames: int,
     ) -> list[TreeSnapshot]:
         if not history:
             return [([], {x_init}, set(), x_init)]
 
-        step_size = max(1, math.ceil(len(history) / max_tree_frames))
+        step_size = max(1, math.ceil(len(history) / max_frames))
         snapshots: list[TreeSnapshot] = []
-        edges: list[tuple[State, State]] = []
-        v_open: set[State] = {x_init}
-        v_closed: set[State] = set()
+        edges: list[tuple[Vector, Vector]] = []
+        v_open: set[Vector] = {x_init}
+        v_closed: set[Vector] = set()
 
         for idx, (front, new_edges) in enumerate(history):
             edges.extend(new_edges)

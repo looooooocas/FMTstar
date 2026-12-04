@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 import random
 
-from FMT import State
+from FMT import Vector
 from driveSim import (
     ConstantVelocityObstacle,
     DrivingScenario,
@@ -50,11 +50,11 @@ def create_highway_lane_change_scenario(
         ),
     ]
 
-    def goal_fn(s: State) -> bool:
+    def goal_fn(s: Vector) -> bool:
         x, y, _ = s
         return x >= x_goal and lane_width <= y <= 2.0 * lane_width
 
-    def goal_sampler(rng: random.Random, count: int) -> list[State]:
+    def goal_sampler(rng: random.Random, count: int) -> list[Vector]:
         return [
             (
                 rng.uniform(x_goal, road.x_bounds[1]),

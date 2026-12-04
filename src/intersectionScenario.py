@@ -4,7 +4,7 @@ import math
 import random
 from typing import Optional, Sequence
 
-from FMT import State
+from FMT import Vector
 from driveSim import (
     ConstantVelocityObstacle,
     DrivingScenario,
@@ -72,11 +72,10 @@ def create_intersection_scenario(
         ),
     ]
 
-    def goal_fn(s: State) -> bool:
-        x, y, _ = s
-        return 0.0 <= x <= road_half_width and y >= y_goal
+    def goal_fn(s: Vector) -> bool:
+        return 0.0 <= s[0] <= road_half_width and s[1] >= y_goal
 
-    def goal_sampler(rng: random.Random, count: int) -> list[State]:
+    def goal_sampler(rng: random.Random, count: int) -> list[Vector]:
         return [
             (
                 rng.uniform(ego.radius, road_half_width - ego.radius),
