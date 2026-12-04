@@ -12,7 +12,7 @@ from matplotlib.animation import FuncAnimation
 from matplotlib.patches import Circle
 from mpl_toolkits.mplot3d.art3d import Line3DCollection
 
-from FMT import State
+from FMT import Vector
 from driveSim import (
     CallableObstacle,
     ConstantVelocityObstacle,
@@ -21,10 +21,10 @@ from driveSim import (
     StaticObstacle,
 )
 
-TreeSnapshot = tuple[list[tuple[State, State]], set[State], set[State], State]
+TreeSnapshot = tuple[list[tuple[Vector, Vector]], set[Vector], set[Vector], Vector]
 
 
-def _interpolate_path(path: list[State], t: float) -> tuple[float, float, float, float]:
+def _interpolate_path(path: list[Vector], t: float) -> tuple[float, float, float, float]:
     """Linearly interpolate (x, y, vx, vy) along a space-time path at time t."""
     if len(path) < 2:
         return path[0][0], path[0][1], 0.0, 0.0
@@ -66,7 +66,7 @@ def _obstacle_position(obs: object, t: float) -> Optional[tuple[float, float, fl
     return None
 
 
-def _set_3d_offsets(scatter: object, states: set[State]) -> None:
+def _set_3d_offsets(scatter: object, states: set[Vector]) -> None:
     if states:
         xs = [s[0] for s in states]
         ys = [s[1] for s in states]
@@ -101,34 +101,54 @@ def _draw_drivable_fallback(ax: object, road: RoadBounds, grid_n: int = 80) -> N
     )
 
 
+_PATH_COLORS = ("#10b981", "#a855f7", "#06b6d4", "#f97316", "#ec4899")
+
+
 @dataclass
 class PlanTrace:
     """Recorded FMT* planning run (data only, independent of matplotlib)."""
 
-    vertices: set[State]
+    vertices: set[Vector]
     snapshots: list[TreeSnapshot]
-    path: Optional[list[State]]
+    paths: list[list[Vector]]
     solve_ms: float
     total_nodes: int
     final_visited: int
 
+    @property
+    def path(self) -> Optional[list[Vector]]:
+        return self.paths[0] if self.paths else None
+
     @classmethod
-    def run(cls, spec: ScenarioSpec, max_tree_frames: int = 50) -> PlanTrace:
-        history: list[tuple[State, list[tuple[State, State]]]] = []
+    def run(
+        cls,
+        spec: ScenarioSpec,
+        max_tree_frames: int = 50,
+        n_braids: Optional[int] = None,
+    ) -> PlanTrace:
+        history: list[tuple[Vector, list[tuple[Vector, Vector]]]] = []
         planner = spec.scenario.build_planner()
+        target_braids = spec.n_braids if n_braids is None else n_braids
         t_start = time.perf_counter()
-        path = planner.plan(
+        result = planner.plan(
             x_init=spec.x_init,
             n=spec.n_samples,
             connection_radius=spec.connection_radius,
             on_expand=lambda front, new_edges: history.append((front, new_edges)),
+            n_braids=target_braids,
+            max_winding=spec.max_winding,
+            cost_bound=spec.cost_bound,
         )
         solve_ms = (time.perf_counter() - t_start) * 1000.0
+        if target_braids == 1:
+            paths = [result] if result is not None else []  # type: ignore[list-item]
+        else:
+            paths = list(result)  # type: ignore[arg-type]
         snapshots = cls._build_snapshots(spec.x_init, history, max_tree_frames)
         return cls(
             vertices=set(planner.V),
             snapshots=snapshots,
-            path=path,
+            paths=paths,
             solve_ms=solve_ms,
             total_nodes=len(planner.V),
             final_visited=len(planner.V_closed),
@@ -136,18 +156,18 @@ class PlanTrace:
 
     @staticmethod
     def _build_snapshots(
-        x_init: State,
-        history: list[tuple[State, list[tuple[State, State]]]],
-        max_tree_frames: int,
+        x_init: Vector,
+        history: list[tuple[Vector, list[tuple[Vector, Vector]]]],
+        max_frames: int,
     ) -> list[TreeSnapshot]:
         if not history:
             return [([], {x_init}, set(), x_init)]
 
-        step_size = max(1, math.ceil(len(history) / max_tree_frames))
+        step_size = max(1, math.ceil(len(history) / max_frames))
         snapshots: list[TreeSnapshot] = []
-        edges: list[tuple[State, State]] = []
-        v_open: set[State] = {x_init}
-        v_closed: set[State] = set()
+        edges: list[tuple[Vector, Vector]] = []
+        v_open: set[Vector] = {x_init}
+        v_closed: set[Vector] = set()
 
         for idx, (front, new_edges) in enumerate(history):
             edges.extend(new_edges)
@@ -224,7 +244,13 @@ class ScenarioAnimator:
         self.closed_scatter = self.ax_tree.scatter([], [], [], s=16, c="#1d4ed8", label="V_closed")
         self.open_scatter = self.ax_tree.scatter([], [], [], s=22, c="#f59e0b", label="V_open")
         self.front_scatter = self.ax_tree.scatter([], [], [], s=70, c="#ef4444", marker="*", label="Current front")
-        (self.path_line,) = self.ax_tree.plot([], [], [], color="#10b981", linewidth=2.8, label="Optimal Path")
+        self.path_lines: list[object] = []
+        num_lines = max(1, len(self.trace.paths))
+        for i in range(num_lines):
+            color = _PATH_COLORS[i % len(_PATH_COLORS)]
+            label = "Optimal Path" if i == 0 else f"Braid {i + 1}"
+            (line,) = self.ax_tree.plot([], [], [], color=color, linewidth=2.8 if i == 0 else 2.0, label=label)
+            self.path_lines.append(line)
         self.ax_tree.legend(
             loc="lower center",
             bbox_to_anchor=(0.5, 0.98),
@@ -248,18 +274,33 @@ class ScenarioAnimator:
         else:
             _draw_drivable_fallback(self.ax_road, road)
 
-        if self.trace.path:
+        for i, p in enumerate(self.trace.paths):
+            color = _PATH_COLORS[i % len(_PATH_COLORS)]
             self.ax_road.plot(
-                [s[0] for s in self.trace.path],
-                [s[1] for s in self.trace.path],
+                [s[0] for s in p],
+                [s[1] for s in p],
                 ":",
-                color="#10b981",
-                linewidth=1.5,
+                color=color,
+                linewidth=1.6 if i == 0 else 1.2,
+                alpha=0.95 if i == 0 else 0.75,
             )
 
         x0, y0, _ = self.spec.x_init
-        self.ego_patch = Circle((x0, y0), scenario.ego.radius, color="#2563eb", label="Ego", zorder=5)
-        self.ax_road.add_patch(self.ego_patch)
+        self.ego_patches: list[Circle] = []
+        num_egos = max(1, len(self.trace.paths))
+        for i in range(num_egos):
+            color = _PATH_COLORS[i % len(_PATH_COLORS)]
+            label = "Ego (Optimal)" if i == 0 else f"Ego (Braid {i + 1})"
+            patch = Circle(
+                (x0, y0),
+                scenario.ego.radius,
+                color=color,
+                alpha=0.95 if i == 0 else 0.7,
+                label=label,
+                zorder=5 if i == 0 else 4,
+            )
+            self.ax_road.add_patch(patch)
+            self.ego_patches.append(patch)
 
         self.obs_patches: list[tuple[object, Circle]] = []
         for obs in scenario.obstacles:
@@ -284,7 +325,8 @@ class ScenarioAnimator:
             _set_3d_offsets(self.closed_scatter, v_closed)
             _set_3d_offsets(self.open_scatter, v_open)
             _set_3d_offsets(self.front_scatter, {front})
-            self.path_line.set_data_3d([], [], [])
+            for line in self.path_lines:
+                line.set_data_3d([], [], [])
             t_cur = 0.0
             visited = len(v_closed)
             self.road_title.set_text(f"Expanding FMT* tree (step {frame + 1}/{self.n_tree})")
@@ -294,21 +336,26 @@ class ScenarioAnimator:
                 self.tree_lines.set_segments(
                     [[(a[0], a[1], a[2]), (b[0], b[1], b[2])] for a, b in edges]
                 )
-                if path:
-                    self.path_line.set_data_3d(
-                        [s[0] for s in path], [s[1] for s in path], [s[2] for s in path]
+                for line, p in zip(self.path_lines, self.trace.paths):
+                    line.set_data_3d(
+                        [s[0] for s in p], [s[1] for s in p], [s[2] for s in p]
                     )
             t_cur = 0.0
             visited = self.trace.final_visited
-            self.road_title.set_text("Path found! Starting playback..." if path else "No path found.")
+            self.road_title.set_text(
+                f"{len(self.trace.paths)} braid path(s) found! Starting playback..."
+                if self.trace.paths
+                else "No path found."
+            )
         else:
-            if path:
+            if self.trace.paths:
                 cycle = self.n_play + self.n_play_pause
                 play_idx = min(
                     (frame - (self.n_tree + self.n_hold)) % cycle,
                     self.n_play - 1,
                 )
-                t_cur = (play_idx / max(1, self.n_play - 1)) * path[-1][2]
+                t_max_path = max(p[-1][2] for p in self.trace.paths)
+                t_cur = (play_idx / max(1, self.n_play - 1)) * t_max_path
             else:
                 t_cur = 0.0
             visited = self.trace.final_visited
@@ -329,7 +376,12 @@ class ScenarioAnimator:
                 f"(vx = {vx:.2f}, vy = {vy:+.2f})"
             )
 
-        self.ego_patch.center = (ex, ey)
+        if self.trace.paths:
+            for patch, p in zip(self.ego_patches, self.trace.paths):
+                px, py, _, _ = _interpolate_path(p, t_cur)
+                patch.center = (px, py)
+        else:
+            self.ego_patches[0].center = (x0, y0)
         for obs, patch in self.obs_patches:
             pos = _obstacle_position(obs, t_cur)
             if pos is not None:
@@ -340,8 +392,8 @@ class ScenarioAnimator:
             self.closed_scatter,
             self.open_scatter,
             self.front_scatter,
-            self.path_line,
-            self.ego_patch,
+            *self.path_lines,
+            *self.ego_patches,
             self.tree_title,
             self.road_title,
         ]
@@ -375,9 +427,11 @@ class ScenarioAnimator:
         return anim
 
 
-def visualize_scenario(spec: ScenarioSpec, interval_ms: int = 100) -> bool:
+def visualize_scenario(
+    spec: ScenarioSpec, interval_ms: int = 100, n_braids: Optional[int] = None
+) -> bool:
     """Run FMT* on `spec`, show visualizer, and return False if user pressed 'q' to quit."""
-    trace = PlanTrace.run(spec)
+    trace = PlanTrace.run(spec, n_braids=n_braids)
     animator = ScenarioAnimator(spec, trace, interval_ms=interval_ms)
     _anim = animator.build_animation()
     plt.show()
