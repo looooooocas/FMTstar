@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import heapq
 import math
-from typing import Callable, Iterable, Optional, Tuple
+from typing import Callable, Iterable, Optional, Sequence, Tuple
 
 Vector = Tuple[float, ...]
 
@@ -10,12 +10,14 @@ Vector = Tuple[float, ...]
 class Braid:
     """Immutable homotopic braid computed from accumulated obstacle rotation angles (radians)."""
 
-    __slots__ = ("_values",)
+    __slots__ = ("_values", "_stage")
 
-    def __init__(self, angles: Iterable[float]) -> None:
+    def __init__(self, angles: Iterable[float], stage: int = 0) -> None:
+        assert stage >= 0
         self._values: tuple[int, ...] = tuple(
             round(theta / math.pi) for theta in angles
         )
+        self._stage: int = stage
 
     @property
     def n_obstacles(self) -> int:
@@ -24,6 +26,10 @@ class Braid:
     @property
     def values(self) -> tuple[int, ...]:
         return self._values
+
+    @property
+    def stage(self) -> int:
+        return self._stage
 
     def __len__(self) -> int:
         return len(self._values)
@@ -37,19 +43,19 @@ class Braid:
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Braid):
             return NotImplemented
-        return self._values == other._values
+        return self._stage == other._stage and self._values == other._values
 
-    def __lt__(self, other: object) -> bool:
+    def __lt__(self, other: Braid) -> bool:
         # Needed for heapq tie-breaking when two distinct braids reach the same Vector
         # with the exact same cost (heap tuples are ordered (cost, point, braid)).
-        if not isinstance(other, Braid):
-            return NotImplemented
-        return self._values < other._values
+        return (self._stage, self._values) < (other._stage, other._values)
 
     def __hash__(self) -> int:
-        return hash(self._values)
+        return hash((self._stage, self._values))
 
     def __repr__(self) -> str:
+        if self._stage:
+            return f"Braid({self._values}, stage={self._stage})"
         return f"Braid({self._values})"
 
 
@@ -65,13 +71,17 @@ class FMTStar:
         self,
         sample_free: Callable[[int], Iterable[Vector]],
         is_collision_free: Callable[[Vector, Vector], bool],
-        in_goal: Callable[[Vector], bool],
+        in_goal: Callable[[Vector], bool] | Sequence[Callable[[Vector], bool]],
         cost: Callable[[Vector, Vector], float] = euclidean_distance,
         edge_angles: Optional[Callable[[Vector, Vector], tuple[float, ...]]] = None,
     ) -> None:
         self.sample_free = sample_free
         self.is_collision_free = is_collision_free
-        self.in_goal = in_goal
+        self.goals: tuple[Callable[[Vector], bool], ...] = (
+            tuple(in_goal) if isinstance(in_goal, Sequence) else (in_goal,)
+        )
+        assert len(self.goals) >= 1
+        self.in_goal = self.goals[-1]
         self.cost_fn = cost
         self.edge_angles = edge_angles
 
@@ -108,7 +118,8 @@ class FMTStar:
             if self.edge_angles is not None
             else ()
         )
-        init_braid = Braid(init_angles)
+        # Advance stage immediately in case x_init already satisfies goals[0] (or more)
+        init_braid = Braid(init_angles, stage=self._advance_stage(0, x_init))
 
         # Partition V into V_unvisited (spatial) and [Vector][Braid] V_open, V_closed
         self.V_unvisited = self.V - {x_init}
@@ -127,6 +138,12 @@ class FMTStar:
 
         # front <- (x_init, init_braid)
         self.front = (x_init, init_braid)
+
+    def _advance_stage(self, stage: int, point: Vector) -> int:
+        """Advance stage through any consecutive satisfied goal regions."""
+        while stage < len(self.goals) and self.goals[stage](point):
+            stage += 1
+        return stage
 
     def _near_out(self, v: Vector) -> set[Vector]:
         """Return (and cache) vertices u in V \\ {v} reachable from v within connection_radius."""
@@ -193,7 +210,7 @@ class FMTStar:
             # Pop front before pushing v_open_new so _open_heap stays 1-to-1 with V_open
             heapq.heappop(self._open_heap)
 
-            if self.in_goal(front_point):
+            if front_braid.stage == len(self.goals):
                 if c_best is None:
                     c_best = self.cost_to_arrive[front_point][front_braid]
                 if front_braid not in solved_braids:
@@ -219,7 +236,9 @@ class FMTStar:
             x_near = self._near_out(front_point)
 
             for x in x_near:
-                if len(self.cost_to_arrive.get(x, ())) >= n_braids:
+                target_stage = self._advance_stage(front_braid.stage, x)
+                # Cap braids per (x, target_stage) so earlier-stage visits don't block later stages
+                if sum(1 for b in self.cost_to_arrive.get(x, ()) if b.stage == target_stage) >= n_braids:
                     continue
 
                 # Only expand into the single target braid induced by front -> x
@@ -229,7 +248,7 @@ class FMTStar:
                     target_angles = tuple(a + da for a, da in zip(front_angles, delta))
                 else:
                     target_angles = ()
-                target_braid = Braid(target_angles)
+                target_braid = Braid(target_angles, stage=target_stage)
                 # Prune multi-turn loops around any obstacle (|winding| > max_winding)
                 if any(abs(v) > max_winding for v in target_braid):
                     continue
@@ -247,6 +266,9 @@ class FMTStar:
                     if y_point == front_point and y_braid == front_braid:
                         new_angles = target_angles
                     else:
+                        # Skip parents that wouldn't land on the same target_stage at x
+                        if self._advance_stage(y_braid.stage, x) != target_stage:
+                            continue
                         prev_angles = self.accum_angle[y_point][y_braid]
                         if self.edge_angles is not None:
                             delta = self.edge_angles(y_point, x)
@@ -255,7 +277,7 @@ class FMTStar:
                             )
                         else:
                             new_angles = ()
-                        if Braid(new_angles) != target_braid:
+                        if Braid(new_angles, stage=target_stage) != target_braid:
                             continue
                     c_cand = self.cost_to_arrive[y_point][y_braid] + self.cost_fn(
                         y_point, x

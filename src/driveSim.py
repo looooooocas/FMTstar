@@ -153,7 +153,7 @@ class DrivingScenario:
         ego: EgoSpec,
         road: RoadBounds,
         obstacles: Sequence[Obstacle],
-        goal_fn: Callable[[Vector], bool],
+        goal_fn: Callable[[Vector], bool] | Sequence[Callable[[Vector], bool]],
         goal_sampler: Optional[Callable[[random.Random, int], list[Vector]]] = None,
         cost_fn: Optional[Callable[[Vector, Vector], float]] = None,
         # NOTE (temporary): parent-aware cost hook for (x, y, t) jerk/accel heuristics
@@ -234,7 +234,9 @@ class DrivingScenario:
         return True
 
     def in_goal(self, s: Vector) -> bool:
-        return self.goal_fn(s)
+        if callable(self.goal_fn):
+            return self.goal_fn(s)
+        return self.goal_fn[-1](s)
 
     def edge_angles(self, a: Vector, b: Vector) -> tuple[float, ...]:
         """Return signed rotation angles swept around each obstacle along edge a -> b."""
@@ -262,7 +264,7 @@ class DrivingScenario:
         return FMTStar(
             sample_free=self.sample_free,
             is_collision_free=self.is_collision_free,
-            in_goal=self.in_goal,
+            in_goal=self.goal_fn,
             cost=self.cost,
             edge_angles=self.edge_angles,
         )

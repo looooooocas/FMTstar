@@ -60,7 +60,7 @@ class TestFMTStar(unittest.TestCase):
             path,
             [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (3.0, 0.0), (4.0, 0.0), (5.0, 0.0)],
         )
-        self.assertAlmostEqual(planner.cost_to_arrive[(5.0, 0.0)][Braid(())], 5.0)
+        self.assertAlmostEqual(planner.cost_to_arrive[(5.0, 0.0)][Braid((), stage=1)], 5.0)
 
     def test_obstacle_detour(self) -> None:
         def is_collision_free(a: Vector, b: Vector) -> bool:
@@ -86,7 +86,7 @@ class TestFMTStar(unittest.TestCase):
         )
         path = planner.plan((0.0, 0.0), n=3, connection_radius=2.9)
         self.assertIsNotNone(path)
-        self.assertEqual(planner.cost_to_arrive[(2.0, 0.0)][Braid(())], 2.0)
+        self.assertEqual(planner.cost_to_arrive[(2.0, 0.0)][Braid((), stage=1)], 2.0)
 
     def test_unreachable_goal_returns_none(self) -> None:
         planner = FMTStar(
@@ -156,7 +156,7 @@ class TestFMTStar(unittest.TestCase):
             self.assertLessEqual(dist, connection_radius + 1e-9)
             self.assertTrue(segment_free(u, v))
             total_cost += dist
-        self.assertAlmostEqual(total_cost, planner.cost_to_arrive[goal][Braid(())])
+        self.assertAlmostEqual(total_cost, planner.cost_to_arrive[goal][Braid((), stage=1)])
 
     def test_spacetime_asymmetric_cost(self) -> None:
         # State is (x, y, t); time must strictly increase and speed <= v_max.
@@ -184,7 +184,7 @@ class TestFMTStar(unittest.TestCase):
         )
         path = planner.plan((0.0, 0.0, 0.0), n=len(samples), connection_radius=1.5)
         self.assertEqual(path, [(0.0, 0.0, 0.0), (1.0, 0.0, 1.0), (2.0, 0.0, 2.0)])
-        self.assertAlmostEqual(planner.cost_to_arrive[(2.0, 0.0, 2.0)][Braid(())], 2.0)
+        self.assertAlmostEqual(planner.cost_to_arrive[(2.0, 0.0, 2.0)][Braid((), stage=1)], 2.0)
 
     def test_plan_n_braids_default_and_validation(self) -> None:
         planner = FMTStar(
@@ -267,6 +267,31 @@ class TestFMTStar(unittest.TestCase):
         )
         self.assertEqual(paths_cost_bounded, [[(0.0, 0.0), (2.0, 0.0)]])
 
+    def test_multi_stage_waypoint_sequencing(self) -> None:
+        # Must visit G1 at (0, 2) BEFORE G2 at (2, 0), even though (2, 0) is directly reachable.
+        samples = [(0.0, 2.0), (2.0, 0.0)]
+        planner = FMTStar(
+            sample_free=lambda n: samples,
+            is_collision_free=lambda a, b: True,
+            in_goal=[
+                lambda x: x == (0.0, 2.0),
+                lambda x: x == (2.0, 0.0),
+            ],
+        )
+        path = planner.plan((0.0, 0.0), n=2, connection_radius=3.0)
+        self.assertEqual(path, [(0.0, 0.0), (0.0, 2.0), (2.0, 0.0)])
+
+        # Reaching G2 without ever having visited G1 returns None.
+        planner_missing_g1 = FMTStar(
+            sample_free=lambda n: [(2.0, 0.0)],
+            is_collision_free=lambda a, b: True,
+            in_goal=[
+                lambda x: x == (0.0, 2.0),
+                lambda x: x == (2.0, 0.0),
+            ],
+        )
+        self.assertIsNone(planner_missing_g1.plan((0.0, 0.0), n=1, connection_radius=3.0))
+
     def test_plan_with_edge_angles(self) -> None:
         planner = FMTStar(
             sample_free=lambda n: [(1.0, 0.0), (2.0, 0.0)],
@@ -334,6 +359,16 @@ class TestDriveSimEdgeAngles(unittest.TestCase):
 
         planner = scenario.build_planner()
         self.assertIsNotNone(planner.edge_angles)
+
+    def test_build_planner_preserves_multi_stage_goals(self) -> None:
+        scenario = DrivingScenario(
+            ego=EgoSpec(radius=0.5, v_max=10.0),
+            road=RoadBounds(x_bounds=(-5.0, 5.0), y_bounds=(-5.0, 5.0), t_max=5.0),
+            obstacles=[],
+            goal_fn=[lambda s: s[0] >= 1.0, lambda s: s[1] >= 1.0],
+        )
+        planner = scenario.build_planner()
+        self.assertEqual(len(planner.goals), 2)
 
 
 if __name__ == "__main__":

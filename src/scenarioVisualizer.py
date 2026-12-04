@@ -286,8 +286,21 @@ class ScenarioAnimator:
             )
 
         x0, y0, _ = self.spec.x_init
-        self.ego_patch = Circle((x0, y0), scenario.ego.radius, color="#2563eb", label="Ego", zorder=5)
-        self.ax_road.add_patch(self.ego_patch)
+        self.ego_patches: list[Circle] = []
+        num_egos = max(1, len(self.trace.paths))
+        for i in range(num_egos):
+            color = _PATH_COLORS[i % len(_PATH_COLORS)]
+            label = "Ego (Optimal)" if i == 0 else f"Ego (Braid {i + 1})"
+            patch = Circle(
+                (x0, y0),
+                scenario.ego.radius,
+                color=color,
+                alpha=0.95 if i == 0 else 0.7,
+                label=label,
+                zorder=5 if i == 0 else 4,
+            )
+            self.ax_road.add_patch(patch)
+            self.ego_patches.append(patch)
 
         self.obs_patches: list[tuple[object, Circle]] = []
         for obs in scenario.obstacles:
@@ -335,13 +348,14 @@ class ScenarioAnimator:
                 else "No path found."
             )
         else:
-            if path:
+            if self.trace.paths:
                 cycle = self.n_play + self.n_play_pause
                 play_idx = min(
                     (frame - (self.n_tree + self.n_hold)) % cycle,
                     self.n_play - 1,
                 )
-                t_cur = (play_idx / max(1, self.n_play - 1)) * path[-1][2]
+                t_max_path = max(p[-1][2] for p in self.trace.paths)
+                t_cur = (play_idx / max(1, self.n_play - 1)) * t_max_path
             else:
                 t_cur = 0.0
             visited = self.trace.final_visited
@@ -362,7 +376,12 @@ class ScenarioAnimator:
                 f"(vx = {vx:.2f}, vy = {vy:+.2f})"
             )
 
-        self.ego_patch.center = (ex, ey)
+        if self.trace.paths:
+            for patch, p in zip(self.ego_patches, self.trace.paths):
+                px, py, _, _ = _interpolate_path(p, t_cur)
+                patch.center = (px, py)
+        else:
+            self.ego_patches[0].center = (x0, y0)
         for obs, patch in self.obs_patches:
             pos = _obstacle_position(obs, t_cur)
             if pos is not None:
@@ -374,7 +393,7 @@ class ScenarioAnimator:
             self.open_scatter,
             self.front_scatter,
             *self.path_lines,
-            self.ego_patch,
+            *self.ego_patches,
             self.tree_title,
             self.road_title,
         ]
