@@ -278,4 +278,7 @@ class ScenarioSpec:
     n_samples: int
     connection_radius: float
     draw_road: Optional[Callable[[object], None]] = None
+    n_braids: int = 1
+    max_winding: int = 1
+    cost_bound: Optional[float] = None
 

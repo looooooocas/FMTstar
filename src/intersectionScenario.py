@@ -132,28 +132,34 @@ def create_intersection_scenario(
     )
 
 
-def main() -> None:
+def main(n_braids: int = 1) -> None:
     spec = create_intersection_scenario()
     planner = spec.scenario.build_planner()
-    path = planner.plan(
-        x_init=spec.x_init, n=spec.n_samples, connection_radius=spec.connection_radius
+    result = planner.plan(
+        x_init=spec.x_init,
+        n=spec.n_samples,
+        connection_radius=spec.connection_radius,
+        n_braids=n_braids,
+    )
+    paths: list[list[Vector]] = (
+        ([result] if result is not None else []) if n_braids == 1 else result  # type: ignore[assignment]
     )
 
-    if path is None:
+    if not paths:
         print("No collision-free intersection trajectory found.")
         return
 
-    print(
-        f"{spec.name} ({len(path)} waypoints, arrival t={path[-1][2]:.2f}s):"
-    )
-    for i, (x, y, t) in enumerate(path):
-        if i == 0:
-            print(f"  x={x:6.2f}, y={y:6.2f}, t={t:5.2f}s")
-        else:
-            px, py, pt = path[i - 1]
-            dt = t - pt
-            spd = math.hypot(x - px, y - py) / dt
-            print(f"  x={x:6.2f}, y={y:6.2f}, t={t:5.2f}s  (v={spd:5.2f} m/s)")
+    for b_idx, path in enumerate(paths, start=1):
+        label = spec.name if len(paths) == 1 else f"{spec.name} [Braid {b_idx}]"
+        print(f"{label} ({len(path)} waypoints, arrival t={path[-1][2]:.2f}s):")
+        for i, (x, y, t) in enumerate(path):
+            if i == 0:
+                print(f"  x={x:6.2f}, y={y:6.2f}, t={t:5.2f}s")
+            else:
+                px, py, pt = path[i - 1]
+                dt = t - pt
+                spd = math.hypot(x - px, y - py) / dt
+                print(f"  x={x:6.2f}, y={y:6.2f}, t={t:5.2f}s  (v={spd:5.2f} m/s)")
 
 
 if __name__ == "__main__":
