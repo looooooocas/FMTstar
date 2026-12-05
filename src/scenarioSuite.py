@@ -327,11 +327,112 @@ def create_highway_exit_turn_scenario(
     )
 
 
+def create_multi_lane_highway_scenario(
+    seed: int = 42,
+    n_samples: int = 700,
+    connection_radius: float = 3.5,
+    t_max: float = 10.0,
+    n_braids: int = 3,
+) -> ScenarioSpec:
+    """4-lane highway: start in top lane (lane 3) with centerline waypoints to far-right lane."""
+    lane_width = 3.5
+    n_lanes = 4
+    x_max = 140.0
+    lane_centers = [(i + 0.5) * lane_width for i in range(n_lanes)]  # [1.75, 5.25, 8.75, 12.25]
+    line_tol = 0.4
+
+    ego = EgoSpec(radius=1.0, v_min=8.0, v_max=28.0, max_lat_speed=4.5)
+    road = RoadBounds(
+        x_bounds=(0.0, x_max),
+        y_bounds=(ego.radius, n_lanes * lane_width - ego.radius),
+        t_max=t_max,
+    )
+
+    obstacles = [
+        # Lane 3 (start lane: slow lead car ahead)
+        ConstantVelocityObstacle(x0=20.0, y0=lane_centers[3], vx=12.0, vy=0.0, radius=1.1),
+        ConstantVelocityObstacle(x0=85.0, y0=lane_centers[3], vx=16.0, vy=0.0, radius=1.1),
+        # Lane 2
+        ConstantVelocityObstacle(x0=5.0, y0=lane_centers[2], vx=18.0, vy=0.0, radius=1.1),
+        ConstantVelocityObstacle(x0=45.0, y0=lane_centers[2], vx=15.0, vy=0.0, radius=1.1),
+        ConstantVelocityObstacle(x0=95.0, y0=lane_centers[2], vx=17.0, vy=0.0, radius=1.1),
+        # Lane 1
+        ConstantVelocityObstacle(x0=-5.0, y0=lane_centers[1], vx=21.0, vy=0.0, radius=1.1),
+        ConstantVelocityObstacle(x0=35.0, y0=lane_centers[1], vx=14.0, vy=0.0, radius=1.1),
+        ConstantVelocityObstacle(x0=80.0, y0=lane_centers[1], vx=16.0, vy=0.0, radius=1.1),
+        # Lane 0 (far right)
+        ConstantVelocityObstacle(x0=10.0, y0=lane_centers[0], vx=13.0, vy=0.0, radius=1.1),
+        ConstantVelocityObstacle(x0=55.0, y0=lane_centers[0], vx=15.0, vy=0.0, radius=1.1),
+        ConstantVelocityObstacle(x0=100.0, y0=lane_centers[0], vx=14.0, vy=0.0, radius=1.1),
+    ]
+
+    # Sequential staggered centerline waypoints: lane 2 (x>=25) -> lane 1 (x>=60) -> lane 0 (x>=95)
+    target_lanes = (
+        (lane_centers[2], 25.0),
+        (lane_centers[1], 60.0),
+        (lane_centers[0], 95.0),
+    )
+    goal_fns = [
+        (lambda yc, xmin: (lambda s: s[0] >= xmin and abs(s[1] - yc) <= line_tol))(y_c, x_min)
+        for y_c, x_min in target_lanes
+    ]
+
+    def goal_sampler(rng: random.Random, count: int) -> list[Vector]:
+        # Sample directly along each staggered lane centerline
+        per_lane = max(40, count // len(target_lanes))
+        pts: list[Vector] = []
+        for y_c, x_min in target_lanes:
+            for _ in range(per_lane):
+                pts.append(
+                    (
+                        rng.uniform(x_min, x_max - ego.radius),
+                        y_c,
+                        rng.uniform(0.5, t_max),
+                    )
+                )
+        return pts
+
+    def draw_road(ax: object) -> None:
+        for i in range(1, n_lanes):
+            ax.axhline(i * lane_width, color="#9ca3af", linestyle="--", linewidth=1.0)
+        for idx, ((y_c, x_min), color) in enumerate(
+            zip(target_lanes, ("#3b82f6", "#8b5cf6", "#10b981")), start=1
+        ):
+            ax.plot(
+                [x_min, x_max],
+                [y_c, y_c],
+                color=color,
+                linestyle="-.",
+                linewidth=1.5,
+                alpha=0.7,
+                label=f"WP{idx}: Lane {3 - idx} (x>={int(x_min)})",
+            )
+
+    scenario = DrivingScenario(
+        ego=ego,
+        road=road,
+        obstacles=obstacles,
+        goal_fn=goal_fns,
+        goal_sampler=goal_sampler,
+        seed=seed,
+    )
+    return ScenarioSpec(
+        name="Scenario 3: 4-Lane Multi-Lane Change",
+        scenario=scenario,
+        x_init=(2.0, lane_centers[3], 0.0),
+        n_samples=n_samples,
+        connection_radius=connection_radius,
+        draw_road=draw_road,
+        n_braids=n_braids,
+    )
+
+
 def build_suite() -> list[ScenarioSpec]:
     """Build the scenario suite."""
     return [
         create_lane_change_intersection_scenario(),
         create_highway_exit_turn_scenario(),
+        create_multi_lane_highway_scenario(),
     ]
 
 
